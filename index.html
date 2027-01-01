@@ -42,7 +42,7 @@ const NOKKEL="jaktlogg.v1";
 let db={turer:[],steder:{}};
 try{const raa=localStorage.getItem(NOKKEL);if(raa){try{db=JSON.parse(raa)}catch(e){localStorage.setItem(NOKKEL+".odelagt",raa);alert("Loggen kunne ikke leses. Importer siste sikkerhetskopi.")}}}catch(e){}
 db.slettet??={};
-const lagre=()=>{try{localStorage.setItem(NOKKEL,JSON.stringify(db))}catch(e){alert("Kunne ikke lagre. Ta en sikkerhetskopi nå.")}};
+const lagre=()=>{try{localStorage.setItem(NOKKEL,JSON.stringify(db));window.etterLagring?.()}catch(e){alert("Kunne ikke lagre. Ta en sikkerhetskopi nå.")}};
 // Arter med jakt- eller fangsttid, jf. forskrift 2022-01-21-128
 const ARTER={
  "Hjortevilt":["Elg","Hjort","Rådyr","Villrein","Dåhjort","Muflon"],
@@ -229,7 +229,7 @@ function mer(){
  const terr=[...new Set([...uniq("terreng"),...Object.keys(db.steder)])];
  m.innerHTML=`<h1>Data og steder</h1>${importsvar()}<h2>Posisjon per terreng (for Yr)</h2>
  ${terr.map(n=>{const s=db.steder[n];return `<div class="kort"><b>${h(n)}</b><div class="r"><input data-pos="${h(n)}" aria-label="Breddegrad, lengdegrad" placeholder="60.1234, 10.1234" value="${s?s.lat+", "+s.lon:""}"><button data-gps="${h(n)}">Bruk min posisjon</button></div></div>`}).join("")||'<p class="svak">Importer eller registrer en tur først.</p>'}
- <h2>Sikkerhetskopi</h2><p class="svak">Loggen ligger bare på denne enheten. Lagre en kopi i Filer/iCloud med jevne mellomrom.</p>
+ ${window.skyseksjon?skyseksjon():""}<h2>Sikkerhetskopi</h2><p class="svak">Loggen lagres på denne enheten. Lagre en kopi i Filer/iCloud med jevne mellomrom.</p>
  <div class="kn"><button class="prim" id="eksp">Lagre kopi (JSON)</button><button id="csv">Eksporter til regneark (CSV)</button></div>
  <label for="imp">Importer JSON (slås sammen med loggen; dine nyere endringer beholdes)</label><input id="imp" type="file" accept=".json,application/json">`;
 }
@@ -274,7 +274,7 @@ function hentInn(liste){
  db.turer=[...map.values()];db.ulagret=true;lagre();liste.length=0;mer();
 }
 function vis(v){visning=v;if(v!=="mer")ventende=null;if(v!=="ny")red=null;({logg,ny:skjema,stat,mer})[v]();document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.v===v));scrollTo(0,0)}
-function settPos(n,lat,lon){db.steder[n]={lat:+lat.toFixed(4),lon:+lon.toFixed(4)};lagre()}
+function settPos(n,lat,lon){db.steder[n]={lat:+lat.toFixed(4),lon:+lon.toFixed(4),endret:Date.now()};delete db.stedSlettet?.[n];lagre()}
 
 document.addEventListener("click",e=>{
  const b=e.target.closest("button");if(!b)return;const d=b.dataset;
@@ -294,7 +294,7 @@ document.addEventListener("click",e=>{
 document.addEventListener("input",e=>{const f=e.target.dataset.f;if(!f)return;if(f==="statsesong"){statSesong=e.target.value;stat()}else{F[f]=e.target.value;tegnListe()}});
 document.addEventListener("change",async e=>{
  const n=e.target.dataset.pos;
- if(n!==undefined){const v=e.target.value.trim();if(!v){delete db.steder[n];lagre();return}
+ if(n!==undefined){const v=e.target.value.trim();if(!v){delete db.steder[n];(db.stedSlettet??={})[n]=Date.now();lagre();return}
   const x=v.match(/^(-?\d+(?:\.\d+)?)[\s,;]+(-?\d+(?:\.\d+)?)$/);if(x&&Math.abs(x[1])<=90&&Math.abs(x[2])<=180)settPos(n,+x[1],+x[2]);else alert("Skriv som 60.1234, 10.1234 (punktum som desimaltegn).")}
  if(e.target.id==="imp"&&e.target.files[0]){try{importer(await e.target.files[0].text());mer();scrollTo(0,0)}catch(err){alert("Import feilet: "+err.message)}}
 });
@@ -310,6 +310,137 @@ document.addEventListener("submit",e=>{
 vis("logg");
 navigator.storage?.persist?.();
 if("serviceWorker"in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js");
+</script>
+<script>
+"use strict";
+// Synkronisering mot brukerens eget Firebase-prosjekt (REST). Passordet lagres aldri.
+const SKYNOKKEL="jaktlogg.sky";
+let sky=null,skyStatus="",synker=false,synkIgjen=false,synkTimer;
+try{sky=JSON.parse(localStorage.getItem(SKYNOKKEL))}catch(e){}
+const lagreSky=()=>{try{sky?localStorage.setItem(SKYNOKKEL,JSON.stringify(sky)):localStorage.removeItem(SKYNOKKEL)}catch(e){}};
+const settStatus=s=>{skyStatus=s;const el=document.getElementById("skystatus");if(el)el.textContent=s};
+const dokrot=()=>`https://firestore.googleapis.com/v1/projects/${sky.projectId}/databases/(default)/documents/users/${sky.uid}`;
+const REGLER=uid=>`rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid}/{document=**} {
+      allow read, write: if request.auth != null
+        && request.auth.uid == uid
+        && uid == '${uid}';
+    }
+  }
+}`;
+
+function lesOppsett(tekst){
+ const les=k=>tekst.match(new RegExp(k+"[\"']?\\s*:\\s*[\"']([^\"']+)[\"']"))?.[1];
+ const apiKey=les("apiKey"),projectId=les("projectId");
+ if(!/^[\w-]+$/.test(apiKey||"")||!/^[a-z0-9-]+$/.test(projectId||""))throw new Error("Fant ikke apiKey og projectId. Lim inn hele firebaseConfig.");
+ return {apiKey,projectId};
+}
+async function loggInn(oppsett,epost,passord){
+ const o=lesOppsett(oppsett);
+ const r=await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key="+o.apiKey,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:epost,password:passord,returnSecureToken:true})});
+ const j=await r.json();
+ if(!r.ok)throw new Error("Innlogging feilet. Sjekk e-post, passord og oppsett. ("+(j.error?.message||r.status)+")");
+ sky={...o,epost,uid:j.localId,refresh:j.refreshToken};lagreSky();
+}
+async function hentToken(){
+ const r=await fetch("https://securetoken.googleapis.com/v1/token?key="+sky.apiKey,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({grant_type:"refresh_token",refresh_token:sky.refresh})});
+ if(!r.ok)throw new Error(r.status<500?"Innloggingen er utløpt. Logg ut og inn igjen.":"Firebase svarer ikke. Prøver igjen senere.");
+ const j=await r.json();sky.refresh=j.refresh_token;lagreSky();return j.id_token;
+}
+async function kall(token,url,valg={}){
+ const r=await fetch(url,{...valg,headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"}});
+ if(r.status===403)throw new Error("Ingen tilgang. Sjekk reglene og UID i Firebase.");
+ if(r.status===404&&!valg.method)return null;
+ if(!r.ok)throw new Error("Firebase svarte "+r.status+". Sjekk at databasen er opprettet.");
+ return r.json();
+}
+const dok=(data,endret,slettet)=>JSON.stringify({fields:{json:{stringValue:JSON.stringify(data)},endret:{integerValue:String(endret)},slettet:{booleanValue:!!slettet}}});
+const fraDok=d=>({id:decodeURIComponent(d.name.split("/").pop()),data:JSON.parse(d.fields.json.stringValue),endret:+d.fields.endret.integerValue,slettet:!!d.fields.slettet?.booleanValue});
+
+async function synk(){
+ if(!sky)return;
+ if(synker){synkIgjen=true;return}
+ synker=true;settStatus("Synkroniserer …");
+ const konto=sky;
+ try{
+  const token=await hentToken();
+  let fjern=[],side="";
+  do{const j=await kall(token,dokrot()+"/turer?pageSize=300"+(side?"&pageToken="+encodeURIComponent(side):""));
+   fjern.push(...(j?.documents||[]).map(fraDok));side=j?.nextPageToken}while(side);
+  const stedDok=await kall(token,dokrot()+"/data/steder");
+  if(sky!==konto)return;
+
+  // Sammenslåing uten await, så endringer underveis ikke går tapt
+  const lokal=new Map(db.turer.map(t=>[t.id,t])),fj=new Map(fjern.map(x=>[x.id,x])),opp=[];
+  let endringer=0;
+  for(const id of new Set([...lokal.keys(),...Object.keys(db.slettet),...fj.keys()])){
+   const t=lokal.get(id),r=fj.get(id);
+   const l=t?{endret:t.endret||0,slettet:false,data:t}:id in db.slettet?{endret:db.slettet[id],slettet:true,data:{}}:null;
+   const likt=l&&r&&l.slettet===r.slettet&&(l.slettet||innhold(l.data)===innhold(r.data));
+   if(likt)continue;
+   if(!r||(l&&l.endret>r.endret)){opp.push({id,...l});continue}
+   if(r.slettet){lokal.delete(id);db.slettet[id]=r.endret}else{lokal.set(id,rens({...r.data,id}));delete db.slettet[id]}
+   endringer++;
+  }
+  db.turer=[...lokal.values()];
+
+  const fs=stedDok?fraDok(stedDok).data:{};
+  db.stedSlettet??={};
+  const samlet={};
+  for(const n of new Set([...Object.keys(db.steder),...Object.keys(db.stedSlettet),...Object.keys(fs)])){
+   const a=db.steder[n]?{...db.steder[n],endret:db.steder[n].endret||0}:db.stedSlettet[n]?{slettet:true,endret:db.stedSlettet[n]}:null,b=fs[n];
+   const v=!b||(a&&a.endret>b.endret)?a:b;
+   samlet[n]=v;
+   if(v.slettet){if(db.steder[n])endringer++;delete db.steder[n];db.stedSlettet[n]=v.endret}
+   else if(isFinite(v.lat)&&isFinite(v.lon)){if(!db.steder[n])endringer++;db.steder[n]={lat:+v.lat,lon:+v.lon,endret:v.endret};delete db.stedSlettet[n]}
+  }
+  localStorage.setItem(NOKKEL,JSON.stringify(db));
+
+  for(const x of opp)await kall(token,dokrot()+"/turer/"+encodeURIComponent(x.id),{method:"PATCH",body:dok(x.data,x.endret,x.slettet)});
+  const sortert=o=>JSON.stringify(Object.keys(o).sort().map(k=>[k,o[k].endret,!!o[k].slettet,o[k].lat,o[k].lon]));
+  if(sortert(samlet)!==sortert(fs))await kall(token,dokrot()+"/data/steder",{method:"PATCH",body:dok(samlet,Date.now())});
+
+  sky.sist=Date.now();lagreSky();
+  settStatus("Synkronisert "+new Date(sky.sist).toLocaleString("nb",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}));
+  if(endringer&&(visning==="logg"||visning==="stat")&&document.activeElement?.tagName!=="INPUT")visning==="logg"?logg():stat();
+ }catch(e){settStatus(navigator.onLine===false||e instanceof TypeError?"Ikke synkronisert: ingen nettforbindelse.":"Ikke synkronisert: "+e.message)}
+ finally{synker=false;if(synkIgjen){synkIgjen=false;synk()}}
+}
+
+function skyseksjon(){
+ if(sky)return `<h2>Skylagring (Firebase)</h2><p class="svak">Innlogget som ${h(sky.epost)} i prosjektet ${h(sky.projectId)}.</p><p id="skystatus" role="status">${h(skyStatus)}</p><div class="kn"><button class="prim" id="synkna">Synkroniser nå</button><button id="loggut">Logg ut</button></div>`;
+ return `<h2>Skylagring (Firebase)</h2><p class="svak">Valgfritt. Hver person bruker sitt eget Firebase-prosjekt.</p>
+ <details class="kort"><summary><b>Slik setter du opp</b></summary><ol>
+ <li>Opprett et prosjekt på console.firebase.google.com.</li>
+ <li>Under Security &gt; Authentication: slå på Email/Password, og legg til en bruker under Users. Kopier User UID.</li>
+ <li>Under Databases &amp; Storage &gt; Firestore: opprett database i Europa, i production mode.</li>
+ <li>Lim UID inn her: <input id="uidfelt" aria-label="User UID"> <div class="kn"><button type="button" id="kopier">Kopier regler</button></div> Lim reglene inn under Rules, og trykk Publish.</li>
+ <li>Legg til en web-app i prosjektinnstillingene, og kopier firebaseConfig.</li></ol><p class="svak" id="kopisvar"></p></details>
+ <form id="skyform"><label for="oppsett">firebaseConfig</label><textarea id="oppsett" required></textarea>
+ <label for="epost">E-post</label><input id="epost" type="email" autocomplete="username" required>
+ <label for="passord">Passord</label><input id="passord" type="password" autocomplete="current-password" required>
+ <div class="kn"><button class="prim">Logg inn og synkroniser</button></div><p id="skystatus" role="alert">${h(skyStatus)}</p></form>`;
+}
+document.addEventListener("submit",async e=>{
+ if(e.target.id!=="skyform")return;e.preventDefault();
+ const v=id=>document.getElementById(id).value;
+ settStatus("Logger inn …");
+ try{await loggInn(v("oppsett"),v("epost").trim(),v("passord"));skyStatus="";mer();synk()}catch(err){settStatus(err.message)}
+});
+document.addEventListener("click",async e=>{
+ const b=e.target.closest("button");if(!b)return;
+ if(b.id==="synkna")synk();
+ if(b.id==="loggut"){sky=null;lagreSky();skyStatus="";mer()}
+ if(b.id==="kopier"){const uid=document.getElementById("uidfelt").value.trim(),ut=document.getElementById("kopisvar");
+  if(!/^[A-Za-z0-9]{10,128}$/.test(uid)){ut.textContent="Lim inn en gyldig User UID først.";return}
+  try{await navigator.clipboard.writeText(REGLER(uid));ut.textContent="Reglene er kopiert."}catch(x){ut.textContent=REGLER(uid)}}
+});
+window.etterLagring=()=>{clearTimeout(synkTimer);synkTimer=setTimeout(synk,1500)};
+addEventListener("online",synk);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)synk()});
+synk();
 </script>
 </body>
 </html>
