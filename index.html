@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="nb">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#2f4a36">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<title>Jaktlogg</title>
+<style>
+:root{--bg:#f3f1ea;--kort:#fff;--tekst:#1d241f;--svak:#5f6a61;--linje:#d9d5c8;--aks:#2f4a36;--akst:#fff;--felt:#a4491f}
+@media(prefers-color-scheme:dark){:root{--bg:#121612;--kort:#1c221d;--tekst:#e8ebe5;--svak:#9ba69c;--linje:#313a32;--aks:#8fbf98;--akst:#0f1710;--felt:#e8905f}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 -apple-system,system-ui,sans-serif;background:var(--bg);color:var(--tekst);padding:env(safe-area-inset-top) 0 90px}
+main{max-width:720px;margin:auto;padding:12px}
+h1{font-size:1.5rem;margin:8px 0 12px}h1 img{width:40px;height:40px;border-radius:9px;vertical-align:middle;margin-right:10px}.gr>summary{display:flex;justify-content:space-between;align-items:center;padding:14px 4px;border-bottom:1px solid var(--linje);font-weight:700}.gr>summary span:first-child::before{content:"▸ "}.gr[open]>summary span:first-child::before{content:"▾ "}h2{font-size:1.05rem;margin:20px 0 8px}
+input,select,textarea,button{font:inherit;color:inherit;border:1px solid var(--linje);background:var(--kort);border-radius:10px;padding:10px;width:100%;min-width:0}
+textarea{min-height:64px}
+button{cursor:pointer;font-weight:600;width:auto}
+.prim{background:var(--aks);color:var(--akst);border-color:var(--aks)}
+label{display:block;font-size:.8rem;color:var(--svak);margin-top:10px}
+.r{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.kn{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.kort{background:var(--kort);border:1px solid var(--linje);border-radius:14px;padding:12px;margin:8px 0}
+.svak{color:var(--svak);font-size:.85rem}.felt{color:var(--felt);font-weight:700}
+summary{cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}
+dl{margin:10px 0 0}dt{font-size:.75rem;color:var(--svak);margin-top:6px}dd{margin:0}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--kort);border-top:1px solid var(--linje);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;border-radius:0;padding:14px 4px;color:var(--svak)}
+nav button.on{color:var(--aks);border-top:3px solid var(--aks)}
+[hidden]{display:none!important}table{width:100%;border-collapse:collapse;font-size:.9rem}td,th{text-align:right;padding:6px 4px;border-bottom:1px solid var(--linje)}td:first-child,th:first-child{text-align:left}
+.tall{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.tall div{background:var(--kort);border:1px solid var(--linje);border-radius:14px;padding:10px;text-align:center}.tall b{display:block;font-size:1.5rem}
+</style>
+</head>
+<body>
+<main id="m"></main>
+<nav id="nav"><button data-v="logg">Logg</button><button data-v="ny">Ny tur</button><button data-v="stat">Statistikk</button><button data-v="mer">Data og steder</button></nav>
+<script>
+"use strict";
+const NOKKEL="jaktlogg.v1";
+let db={turer:[],steder:{}};
+try{const raa=localStorage.getItem(NOKKEL);if(raa){try{db=JSON.parse(raa)}catch(e){localStorage.setItem(NOKKEL+".odelagt",raa);alert("Loggen kunne ikke leses. Importer siste sikkerhetskopi.")}}}catch(e){}
+db.slettet??={};
+const lagre=()=>{try{localStorage.setItem(NOKKEL,JSON.stringify(db))}catch(e){alert("Kunne ikke lagre. Ta en sikkerhetskopi nå.")}};
+// Arter med jakt- eller fangsttid, jf. forskrift 2022-01-21-128
+const ARTER={
+ "Hjortevilt":["Elg","Hjort","Rådyr","Villrein","Dåhjort","Muflon"],
+ "Andre pattedyr":["Bever","Bisam","Ekorn","Gaupe","Grevling","Hare","Sørhare","Kanin","Mår","Mårhund","Rødrev","Røyskatt","Vaskebjørn","Villmink","Villsvin"],
+ "Fugl":["Brunnakke","Enkeltbekkasin","Fasan","Fjellrype","Grågås","Gråtrost","Jerpe","Kanadagås","Knoppand","Kortnebbgås","Kråke","Krikkand","Kvinand","Laksand","Lirype","Mandarinand","Nøtteskrike","Orrfugl","Ravn","Ringdue","Rugde","Siland","Skjære","Stivhaleand","Stokkand","Storfugl","Storskarv","Stripegås","Svartand","Toppand","Toppskarv","Ærfugl"]};
+const KJ={Elg:["Okse","Ku","Kalv"],Hjort:["Bukk","Spissbukk","Kolle","Kalv"],"Rådyr":["Bukk","Spissbukk","Geit","Kje"],Villrein:["Bukk","Simle","Kalv"],"Dåhjort":["Bukk","Kolle","Kalv"],Muflon:["Vær","Søye","Lam"],Villsvin:["Råne","Purke","Ungdyr"]};
+const kjValg=a=>KJ[a]||(ARTER.Fugl.includes(a)||a==="And"?["Hann","Hunn","Ungfugl"]:["Hann","Hunn","Ungdyr"]);
+const artnavn=x=>x.art+(x.kj?" ("+x.kj.toLowerCase()+")":"");
+const vilt=l=>l.map(x=>artnavn(x)+" "+x.ant).join(", ");
+// Henter kjønn og alder fra eldre fritekst, bare når antallet stemmer
+function oppgrader(t){
+ for(const[felt,tekst]of [["obs",t.sett],["felt",t.skutt]]){
+  t[felt]=t[felt].flatMap(x=>{
+   if(x.art==="Rev")x={...x,art:"Rødrev"};
+   if(x.kj!==undefined)return [x];
+   const pre={"Rådyr":["rådyr","geit|spissbukk|bukk|kje"],Elg:["elg","okse|ku|kalv"]}[x.art];
+   if(pre){const treff=[...String(tekst).toLowerCase().matchAll(new RegExp("(\\d+)\\s+(?:"+pre[0]+")?("+pre[1]+")(?![a-zæøå])","g"))];
+    if(treff.length&&treff.reduce((a,m)=>a+ +m[1],0)===x.ant&&(treff.length===1||!x.vekt))return treff.map(m=>({...x,ant:+m[1],kj:m[2][0].toUpperCase()+m[2].slice(1)}))}
+   return [{...x,kj:""}];
+  });
+ }
+ return t;
+}
+db.turer.forEach(oppgrader);
+const m=document.getElementById("m");
+const h=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const uniq=k=>[...new Set(db.turer.map(t=>t[k]).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"nb"));
+const dato=d=>d?d.split("-").reverse().join("."):"";
+const sesong=d=>{const[y,mm]=d.split("-").map(Number);const s=mm>=4?y:y-1;return s+"/"+String(s+1).slice(2)};
+const naar=t=>t.fra?t.fra+(t.til?"–"+t.til:""):t.tid;
+const startkl=t=>t.fra||(t.tid==="Morgen"?"05:00":t.tid==="Kveld"?"19:00":"12:00");
+const timer=t=>{if(!t.fra||!t.til)return 0;const f=s=>{const[a,b]=s.split(":").map(Number);return a+b/60};return (f(t.til)-f(t.fra)+24)%24};
+const antSett=t=>t.obs.reduce((s,o)=>s+o.ant,0);
+const antFelt=(t,av)=>t.felt.filter(f=>!av||f.av===av).reduce((s,f)=>s+f.ant,0);
+const F={sesong:"",type:"",terreng:"",hund:"",res:"",q:"",sort:"ny"};
+let visning="logg",red=null;
+
+function filtrert(){
+ const q=F.q.toLowerCase();
+ const l=db.turer.filter(t=>(!F.sesong||sesong(t.dato)===F.sesong)&&(!F.type||t.type===F.type)&&(!F.terreng||t.terreng===F.terreng)&&(!F.hund||t.hund===F.hund)
+  &&(!F.res||(F.res==="sett"?antSett(t)>0:antFelt(t)>0))&&(!q||[...Object.values(t).filter(v=>typeof v==="string"),vilt(t.obs),vilt(t.felt)].join(" ").toLowerCase().includes(q)));
+ const k=t=>t.dato+startkl(t);
+ const s={ny:(a,b)=>k(b).localeCompare(k(a)),gammel:(a,b)=>k(a).localeCompare(k(b)),
+  terreng:(a,b)=>a.terreng.localeCompare(b.terreng,"nb")||k(b).localeCompare(k(a)),
+  type:(a,b)=>a.type.localeCompare(b.type,"nb")||k(b).localeCompare(k(a)),
+  sett:(a,b)=>antFelt(b)-antFelt(a)||antSett(b)-antSett(a)||k(b).localeCompare(k(a))};
+ return l.sort(s[F.sort]);
+}
+const valg=(navn,alle,liste,v)=>`<select data-f="${navn}" aria-label="${alle}"><option value="">${alle}</option>${liste.map(x=>`<option value="${h(x)}"${x===v?" selected":""}>${h(x)}</option>`).join("")}</select>`;
+
+function kort(t){
+ const rad=(n,v)=>v?`<dt>${n}</dt><dd>${h(v)}</dd>`:"";
+ const merke=antFelt(t,"meg")?'<span class="felt">Skutt</span>':antFelt(t,"laget")?'<span class="svak">Skutt av laget</span>':antSett(t)?'<span class="svak">Vilt sett</span>':"";
+ return `<details class="kort tur"><summary><b>${dato(t.dato)}</b> · ${h(t.type)} ${merke}<div class="svak">${h(t.terreng)}${t.post?", "+h(t.post):""}</div></summary>
+ <dl>${rad("Tid",naar(t))}${rad("Vær",t.vaer)}${rad("Sett",t.sett||vilt(t.obs))}${rad("Skutt",t.skutt||vilt(t.felt))}${rad("Hund",t.hund)}${rad("Skuddsituasjon",t.skudd)}${rad("Våpen og ammunisjon",t.vaapen)}${rad("Merknader",t.merk)}</dl>
+ <div class="kn"><button data-red="${h(t.id)}">Rediger</button><button data-slett="${h(t.id)}">Slett</button></div></details>`;
+}
+const MND=["Januar","Februar","Mars","April","Mai","Juni","Juli","August","September","Oktober","November","Desember"];
+const apne={};
+const gruppenavn=t=>F.sort==="terreng"?t.terreng:F.sort==="type"?t.type:MND[+t.dato.slice(5,7)-1]+" "+t.dato.slice(0,4);
+function tegnListe(){
+ const l=filtrert();let ut=`<p class="svak">${l.length} av ${db.turer.length} turer</p>`;
+ if(F.sort==="sett"){ut+=l.map(kort).join("")}
+ else{
+  const g=new Map();for(const t of l){const n=gruppenavn(t);if(!g.has(n))g.set(n,[]);g.get(n).push(t)}
+  const sok=F.q||F.sesong||F.type||F.terreng||F.hund||F.res;
+  [...g].forEach(([n,turer],i)=>{ut+=`<details class="gr" data-gr="${h(n)}"${sok||(apne[n]??i===0)?" open":""}><summary><span>${h(n)}</span><span class="svak">${turer.length} ${turer.length===1?"tur":"turer"}</span></summary>${turer.map(kort).join("")}</details>`});
+ }
+ document.getElementById("liste").innerHTML=ut;
+}
+document.addEventListener("click",e=>{const x=e.target.closest(".gr>summary");if(x)apne[x.parentNode.dataset.gr]=!x.parentNode.open});
+const sesonger=()=>[...new Set(db.turer.map(t=>sesong(t.dato)))].sort();
+const nullstill=()=>Object.assign(F,{sesong:"",type:"",terreng:"",hund:"",res:"",q:""});
+const trengerKopi=()=>db.ulagret&&(!db.kopi||Date.now()-db.kopi>14*864e5);
+function logg(){
+ for(const k of ["type","terreng","hund"])if(F[k]&&!uniq(k).includes(F[k]))F[k]="";
+ if(F.sesong&&!sesonger().includes(F.sesong))F.sesong="";
+ if(!db.turer.length){m.innerHTML=`<h1><img src="icon.png" alt="">Jaktlogg</h1><div class="kort">Ingen turer ennå. Importer <b>jaktlogg-2026.json</b> under «Data og steder», eller trykk «Ny tur».</div>`;return}
+ m.innerHTML=`<h1><img src="icon.png" alt="">Jaktlogg</h1>${trengerKopi()?`<div class="kort">Du har endringer uten sikkerhetskopi${db.kopi?" (siste kopi "+new Date(db.kopi).toLocaleDateString("nb")+")":""}. <button id="eksp">Lagre kopi nå</button></div>`:""}<input data-f="q" type="search" placeholder="Søk i loggen" value="${h(F.q)}">
+ <div class="r" style="margin-top:8px">${valg("sesong","Alle sesonger",[...new Set(db.turer.map(t=>sesong(t.dato)))].sort(),F.sesong)}${valg("type","Alle jakttyper",uniq("type"),F.type)}${valg("terreng","Alle terreng",uniq("terreng"),F.terreng)}${valg("hund","Alle hunder",uniq("hund"),F.hund)}
+ <select data-f="res">${[["","Alle resultater"],["sett","Vilt sett"],["felt","Vilt skutt"]].map(([v,n])=>`<option value="${v}"${F.res===v?" selected":""}>${n}</option>`).join("")}</select>
+ <select data-f="sort">${[["ny","Nyeste først"],["gammel","Eldste først"],["terreng","Etter terreng"],["type","Etter jakttype"],["sett","Mest skutt/sett"]].map(([v,n])=>`<option value="${v}"${F.sort===v?" selected":""}>${n}</option>`).join("")}</select></div><div id="liste"></div>`;
+ tegnListe();
+}
+
+function mineArter(){
+ const n={};db.turer.forEach(t=>[...t.obs,...t.felt].forEach(x=>{if(x.art!=="Ukjent")n[x.art]=(n[x.art]||0)+1}));
+ return Object.keys(n).sort((a,b)=>n[b]-n[a]||a.localeCompare(b,"nb"));
+}
+const opt=(v,valgt,navn=v)=>`<option value="${h(v)}"${v===valgt?" selected":""}>${h(navn)}</option>`;
+const kjOpt=(a,valgt)=>opt("",valgt||"","Ikke angitt")+[...new Set([...kjValg(a),...(valgt?[valgt]:[])])].map(v=>opt(v,valgt)).join("");
+function artvalg(navn,valgt){
+ const mine=mineArter();if(valgt&&!mine.includes(valgt)&&!Object.values(ARTER).flat().includes(valgt))mine.push(valgt);
+ const gr=[["Mine arter",mine],...Object.entries(ARTER).map(([g,l])=>[g,l.filter(a=>!mine.includes(a))])];
+ return `<select name="${navn}">${opt("",valgt||"","Velg art")}${gr.map(([g,l])=>l.length?`<optgroup label="${g}">${l.map(a=>opt(a,valgt)).join("")}</optgroup>`:"").join("")}<option value="__annet">Annet …</option></select>`;
+}
+const rad=(p,x,ekstra="")=>`<div class="kort vr"><div class="r">
+ <label>${p==="o"?"Sett art":"Skutt art"}${artvalg(p+"art",x.art)}</label><label>Kjønn/alder<select name="${p}kj">${kjOpt(x.art,x.kj)}</select></label>
+ <label class="annet" hidden>Hvilken art?<input name="${p}annet"></label><label>${p==="o"?"Antall sett":"Antall skutt"}<input name="${p}ant" type="number" min="0" value="${h(x.ant)}"></label>${ekstra}</div></div>`;
+const obsrad=x=>rad("o",x);
+const feltrad=f=>rad("f",f,`<label>Skutt av<select name="fav"><option value="meg">Meg</option><option value="laget"${f.av==="laget"?" selected":""}>Laget</option></select></label><label>Slaktevekt (kg)<input name="fvekt" type="number" step="0.1" min="0" value="${h(f.vekt)}"></label><label>Skutt kl<input name="fkl" type="time" value="${h(f.kl)}"></label>`);
+document.addEventListener("change",e=>{
+ const sel=e.target;if(!/^[of]art$/.test(sel.name))return;
+ const boks=sel.closest(".vr"),p=sel.name[0],ant=boks.querySelector(`[name=${p}ant]`);
+ boks.querySelector(".annet").hidden=sel.value!=="__annet";
+ boks.querySelector(`[name=${p}kj]`).innerHTML=kjOpt(sel.value,"");
+ if(sel.value&&!ant.value)ant.value=1;
+});
+const art=s=>{s=s.trim();return s?s[0].toUpperCase()+s.slice(1):""};
+function skjema(){
+ const t=red||{dato:new Date().toLocaleDateString("sv"),tid:"",fra:"",til:"",type:"",hund:"",terreng:"",post:"",vaer:"",sett:"",obs:[],skutt:"",felt:[],skudd:"",vaapen:"",merk:""};
+ const inp=(n,navn,type="text",liste)=>`<div><label for="${n}">${navn}</label><input id="${n}" name="${n}" type="${type}" value="${h(t[n])}"${liste?` list="l_${n}"`:""}>${liste?`<datalist id="l_${n}">${uniq(n).map(x=>`<option value="${h(x)}">`).join("")}</datalist>`:""}</div>`;
+ const ta=(n,navn)=>`<label for="${n}">${navn}</label><textarea id="${n}" name="${n}">${h(t[n])}</textarea>`;
+   m.innerHTML=`<h1>${red?"Rediger tur":"Ny tur"}</h1><form id="sk">
+ <div class="r">${inp("dato","Dato","date")}<div><label for="tid">Morgen/kveld</label><select id="tid" name="tid">${["","Morgen","Kveld"].map(x=>`<option${x===t.tid?" selected":""}>${x}</option>`).join("")}</select></div>
+ ${inp("fra","Fra kl","time")}${inp("til","Til kl","time")}${inp("type","Jakttype","text",1)}${inp("hund","Hund","text",1)}${inp("terreng","Terreng","text",1)}${inp("post","Post / område","text",1)}</div>
+ ${ta("vaer","Vær")}<div class="kn"><button type="button" id="yr">Hent vær fra Yr</button></div><p class="svak" id="yrsvar">Varsel fra nå og ca. 9 dager fram.</p>
+ ${ta("sett","Sett (beskrivelse)")}<div id="obsrader">${(t.obs.length?t.obs:[{}]).map(obsrad).join("")}</div><div class="kn"><button type="button" id="flereobs">Legg til sett art</button></div>
+ ${ta("skutt","Skutt (beskrivelse)")}
+ <div id="felt">${(t.felt.length?t.felt:[{}]).map(feltrad).join("")}</div><div class="kn"><button type="button" id="flere">Legg til skutt art</button></div>
+ ${ta("skudd","Skuddsituasjon")}${inp("vaapen","Våpen og ammunisjon","text",1)}${ta("merk","Merknader")}
+ <p class="felt" id="varsel" role="alert"></p><div class="kn"><button class="prim">Lagre</button><button type="button" id="avbryt">Avbryt</button></div></form>`;
+}
+function lesSkjema(form){
+ const fd=new FormData(form),d=Object.fromEntries(fd);
+ const t={id:red?red.id:"t"+Date.now(),endret:Date.now()};
+ for(const k of ["dato","tid","fra","til","type","hund","terreng","post","vaer","sett","skutt","skudd","vaapen","merk"])t[k]=d[k].trim();
+ const a=n=>fd.getAll(n);
+ const les=p=>a(p+"art").map((v,i)=>{const navn=v==="__annet"?art(a(p+"annet")[i]):v,n=a(p+"ant")[i];return {i,art:navn||"Ukjent",ant:n===""?(navn?1:0):+n,kj:a(p+"kj")[i]}}).filter(x=>x.ant>0);
+ t.obs=les("o").map(({i,...x})=>x);
+ t.felt=les("f").map(({i,...x})=>({...x,av:a("fav")[i],vekt:a("fvekt")[i]?+a("fvekt")[i]:null,kl:a("fkl")[i]}));
+ return t;
+}
+
+const vindord=v=>v<1.6?"vindstille":v<3.4?"svak vind":v<8?"noe vind":v<13.9?"frisk vind":"sterk vind";
+const retning=g=>["N","NØ","Ø","SØ","S","SV","V","NV"][Math.round(g/45)%8];
+function himmel(kode,sky){
+ if(/thunder/.test(kode))return"Torden";if(/snow/.test(kode))return"Snø";if(/sleet/.test(kode))return"Sludd";if(/rain/.test(kode))return"Regn";if(/fog/.test(kode))return"Tåke";
+ return sky<13?"Sol/klart":sky<38?"Lettskyet":sky<75?"Delvis skyet":"Overskyet";
+}
+async function hentYr(){
+ const f=document.getElementById("sk"),ut=document.getElementById("yrsvar");
+ const sted=db.steder[f.terreng.value.trim()];
+ if(!sted){ut.textContent=f.terreng.value.trim()?"Terrenget mangler posisjon. Legg den inn under «Data og steder» (lagre turen først).":"Fyll inn terreng først.";return}
+ const idag=new Date().toLocaleDateString("sv");
+ const maal=f.fra.value?new Date(f.dato.value+"T"+f.fra.value):f.dato.value===idag?new Date():new Date(f.dato.value+"T"+startkl({tid:f.tid.value}));
+ ut.textContent="Henter …";
+ try{
+  const r=await fetch(`https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${sted.lat.toFixed(4)}&lon=${sted.lon.toFixed(4)}`);
+  if(!r.ok)throw new Error("Yr svarte "+r.status);
+  const ts=(await r.json()).properties.timeseries;
+  const diff=x=>Math.abs(new Date(x.time)-maal);
+  const p=ts.reduce((a,b)=>diff(b)<diff(a)?b:a);
+  if(isNaN(maal)||diff(p)>(new Date(p.time)>maal?90:180)*60000){ut.textContent="Yr har ikke varsel for dette tidspunktet (passert, eller for langt fram). Skriv inn været selv.";return}
+  const i=p.data.instant.details,n=p.data.next_1_hours||p.data.next_6_hours||{};
+  const kode=n.summary?.symbol_code||"",ned=n.details?.precipitation_amount;
+  const tekst=`${himmel(kode,i.cloud_area_fraction)}, ${Math.round(i.air_temperature)} grader, ${vindord(i.wind_speed)} (${Math.round(i.wind_speed)} m/s fra ${retning(i.wind_from_direction)})`+(ned>0?`, ${ned} mm nedbør`:"")+" (Yr-varsel)";
+  const tom=!f.vaer.value.trim();if(tom)f.vaer.value=tekst;
+  ut.textContent="Værdata fra MET Norway (Yr), varsel for "+new Date(p.time).toLocaleString("nb",{weekday:"short",hour:"2-digit",minute:"2-digit"})+".";
+  if(!tom){const k=document.createElement("button");k.type="button";k.textContent="Erstatt teksten";k.onclick=()=>{f.vaer.value=tekst;k.remove()};ut.append(" Du har allerede skrevet vær. Varselet er: "+tekst+" ",k)}
+ }catch(e){ut.textContent="Fikk ikke hentet vær. Sjekk nettet og prøv igjen. ("+e.message+")"}
+}
+
+function gruppe(navn,k,utenLag){
+ const g={};for(const t of filtStat()){const v=t[k]||"Uten";g[v]??={n:0,s:0,f:0,l:0};g[v].n++;if(antSett(t))g[v].s++;g[v].f+=antFelt(t,"meg");g[v].l+=antFelt(t,"laget")}
+ return `<h2>${navn}</h2><table><tr><th></th><th>Turer</th><th>Med vilt sett</th><th>Skutt av meg</th>${utenLag?"":"<th>Skutt av laget</th>"}</tr>${Object.entries(g).sort((a,b)=>b[1].n-a[1].n).map(([v,x])=>`<tr><td>${h(v)}</td><td>${x.n}</td><td>${x.s}</td><td>${x.f}</td>${utenLag?"":`<td>${x.l}</td>`}</tr>`).join("")}</table>`;
+}
+let statSesong="";
+const filtStat=()=>db.turer.filter(t=>!statSesong||sesong(t.dato)===statSesong);
+function stat(){
+ if(statSesong&&!sesonger().includes(statSesong))statSesong="";
+ const l=filtStat(),arter={};l.forEach(t=>t.obs.forEach(o=>arter[artnavn(o)]=(arter[artnavn(o)]||0)+o.ant));
+ const skutt={};l.forEach(t=>t.felt.forEach(f=>{const x=skutt[artnavn(f)]??={meg:0,laget:0};x[f.av]+=f.ant;}));
+ const tm=l.reduce((s,t)=>s+timer(t),0),uten=l.filter(t=>!timer(t)).length;
+ m.innerHTML=`<h1>Statistikk</h1>${valg("statsesong","Alle sesonger",[...new Set(db.turer.map(t=>sesong(t.dato)))].sort(),statSesong)}
+ <div class="tall" style="margin-top:8px"><div><b>${l.length}</b>turer</div><div><b>${l.filter(antSett).length}</b>med vilt sett</div><div><b>${l.reduce((s,t)=>s+antFelt(t,"meg"),0)}</b>skutt av meg</div></div>
+ <p class="svak">${tm.toLocaleString("nb")} timer registrert${uten?` (${uten} turer mangler klokkeslett)`:""}. Skutt av laget: ${l.reduce((s,t)=>s+antFelt(t,"laget"),0)}.</p>
+ <h2>Vilt skutt</h2>${Object.keys(skutt).length?`<table><tr><th>Art</th><th>Skutt av meg</th><th>Skutt av laget</th><th>Totalt</th></tr>${Object.entries(skutt).sort((a,b)=>a[0].localeCompare(b[0],"nb")).map(([a,x])=>`<tr><td>${h(a)}</td><td>${x.meg}</td><td>${x.laget}</td><td>${x.meg+x.laget}</td></tr>`).join("")}</table>`:'<p class="svak">Ingen skutt vilt registrert.</p>'}
+ <h2>Vilt sett</h2><table>${Object.entries(arter).sort((a,b)=>a[0].localeCompare(b[0],"nb")).map(([a,n])=>`<tr><td>${h(a)}</td><td>${n}</td></tr>`).join("")}</table>
+ ${gruppe("Terreng","terreng")}${gruppe("Jakttype","type")}${gruppe("Hund","hund")}${gruppe("Våpen og ammunisjon","vaapen",true)}`;
+}
+
+function mer(){
+ const terr=[...new Set([...uniq("terreng"),...Object.keys(db.steder)])];
+ m.innerHTML=`<h1>Data og steder</h1>${importsvar()}<h2>Posisjon per terreng (for Yr)</h2>
+ ${terr.map(n=>{const s=db.steder[n];return `<div class="kort"><b>${h(n)}</b><div class="r"><input data-pos="${h(n)}" aria-label="Breddegrad, lengdegrad" placeholder="60.1234, 10.1234" value="${s?s.lat+", "+s.lon:""}"><button data-gps="${h(n)}">Bruk min posisjon</button></div></div>`}).join("")||'<p class="svak">Importer eller registrer en tur først.</p>'}
+ <h2>Sikkerhetskopi</h2><p class="svak">Loggen ligger bare på denne enheten. Lagre en kopi i Filer/iCloud med jevne mellomrom.</p>
+ <div class="kn"><button class="prim" id="eksp">Lagre kopi (JSON)</button><button id="csv">Eksporter til regneark (CSV)</button></div>
+ <label for="imp">Importer JSON (slås sammen med loggen; dine nyere endringer beholdes)</label><input id="imp" type="file" accept=".json,application/json">`;
+}
+async function lagreFil(navn,tekst,type){
+ const fil=new File([tekst],navn,{type});
+ if(/iPhone|iPad|Android/.test(navigator.userAgent)&&navigator.canShare?.({files:[fil]})){try{await navigator.share({files:[fil]});return true}catch(e){return false}}
+ const a=document.createElement("a");a.href=URL.createObjectURL(fil);a.download=navn;a.click();return true;
+}
+function csv(){
+ const k=[["Dato","dato"],["Morgen/kveld","tid"],["Fra","fra"],["Til","til"],["Type jakt","type"],["Hund","hund"],["Terreng","terreng"],["Post","post"],["Vær","vaer"],["Sett","sett"],["Skutt","skutt"],["Skuddsituasjon","skudd"],["Våpen og ammunisjon","vaapen"],["Merknader","merk"]].map(([n,x])=>[n,t=>t[x]]);
+ const sum=(t,av)=>t.felt.filter(f=>f.av===av).map(f=>artnavn(f)+" "+f.ant).join(", ");
+ k.push(["Antall sett",t=>vilt(t.obs)],["Skutt av meg",t=>sum(t,"meg")],["Skutt av laget",t=>sum(t,"laget")],
+  ["Slaktevekt (kg)",t=>t.felt.filter(f=>f.vekt).map(f=>f.art+" "+String(f.vekt).replace(".",",")).join(", ")],["Skutt kl",t=>t.felt.map(f=>f.kl).filter(Boolean).join(", ")]);
+ const c=v=>{let s=String(v??"");if(/^[=+@]/.test(s)||/^-\D/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+ return "\ufeff"+[k.map(x=>c(x[0])).join(";"),...db.turer.map(t=>k.map(x=>c(x[1](t))).join(";"))].join("\r\n");
+}
+function rens(t){
+ const x={obs:[],felt:[],endret:+t.endret||0};for(const k of ["id","dato","tid","fra","til","type","hund","terreng","post","vaer","sett","skutt","skudd","vaapen","merk"])x[k]=String(t[k]??"");
+ x.obs=(t.obs||[]).map(o=>({art:String(o.art),ant:+o.ant||0,kj:o.kj===undefined?undefined:String(o.kj)}));x.felt=(t.felt||[]).map(f=>({art:String(f.art),ant:+f.ant||0,av:f.av==="laget"?"laget":"meg",vekt:f.vekt?+f.vekt:null,kl:String(f.kl||""),kj:f.kj===undefined?undefined:String(f.kj)}));return oppgrader(x);
+}
+const innhold=t=>JSON.stringify({...rens(t),endret:0});
+let ventende=null;
+function importer(tekst){
+ const d=JSON.parse(tekst);
+ if(d.app!=="jaktlogg"||!Array.isArray(d.turer))throw new Error("Ikke en jaktlogg-fil");
+ const map=new Map(db.turer.map(t=>[t.id,t])),r={nye:0,oppdatert:0,ulike:[],slettede:[]};
+ for(const x of d.turer.map(rens)){const lokal=map.get(x.id);
+  if(!lokal){if(db.slettet[x.id]>=x.endret)r.slettede.push(x);else{map.set(x.id,x);r.nye++}}
+  else if(innhold(lokal)!==innhold(x)){if(x.endret>(lokal.endret||0)){map.set(x.id,x);r.oppdatert++}else r.ulike.push(x)}}
+ db.turer=[...map.values()];
+ for(const[n,s]of Object.entries(d.steder||{}))if(!db.steder[n]&&isFinite(s.lat)&&isFinite(s.lon))db.steder[n]={lat:+s.lat,lon:+s.lon};
+ lagre();ventende=r;return r;
+}
+function importsvar(){
+ const r=ventende;if(!r)return "";
+ return `<div class="kort" role="status">Import ferdig: ${r.nye} nye og ${r.oppdatert} oppdaterte.
+ ${r.ulike.length?`<p>${r.ulike.length} turer er annerledes i filen. Dine versjoner er beholdt.</p><button id="brukfil">Bruk filens versjon</button>`:""}
+ ${r.slettede.length?`<p>${r.slettede.length} slettede turer ble ikke hentet tilbake.</p><button id="hent">Hent dem tilbake</button>`:""}</div>`;
+}
+function hentInn(liste){
+ const map=new Map(db.turer.map(t=>[t.id,t]));for(const x of liste){map.set(x.id,{...x,endret:Date.now()});delete db.slettet[x.id]}
+ db.turer=[...map.values()];db.ulagret=true;lagre();liste.length=0;mer();
+}
+function vis(v){visning=v;if(v!=="mer")ventende=null;if(v!=="ny")red=null;({logg,ny:skjema,stat,mer})[v]();document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.v===v));scrollTo(0,0)}
+function settPos(n,lat,lon){db.steder[n]={lat:+lat.toFixed(4),lon:+lon.toFixed(4)};lagre()}
+
+document.addEventListener("click",e=>{
+ const b=e.target.closest("button");if(!b)return;const d=b.dataset;
+ if(d.v){red=null;vis(d.v)}
+ else if(d.red){red=db.turer.find(t=>t.id===d.red);visning="ny";skjema();scrollTo(0,0)}
+ else if(d.slett){if(confirm("Slette denne turen? Det kan ikke angres.")){db.turer=db.turer.filter(t=>t.id!==d.slett);db.slettet[d.slett]=Date.now();db.ulagret=true;lagre();vis("logg")}}
+ else if(d.gps){navigator.geolocation.getCurrentPosition(p=>{settPos(d.gps,p.coords.latitude,p.coords.longitude);mer()},()=>alert("Fikk ikke posisjon. Skriv inn koordinatene."))}
+ else if(b.id==="yr")hentYr();
+ else if(b.id==="avbryt")vis("logg");
+ else if(b.id==="eksp")lagreFil("jaktlogg-"+new Date().toLocaleDateString("sv")+".json",JSON.stringify({app:"jaktlogg",versjon:1,...db},null,1),"application/json").then(ok=>{if(ok){db.kopi=Date.now();db.ulagret=false;lagre();if(visning==="logg")logg()}});
+ else if(b.id==="flereobs")document.getElementById("obsrader").insertAdjacentHTML("beforeend",obsrad({}));
+ else if(b.id==="flere")document.getElementById("felt").insertAdjacentHTML("beforeend",feltrad({}));
+ else if(b.id==="brukfil")hentInn(ventende.ulike);
+ else if(b.id==="hent")hentInn(ventende.slettede);
+ else if(b.id==="csv")lagreFil("jaktlogg.csv",csv(),"text/csv");
+});
+document.addEventListener("input",e=>{const f=e.target.dataset.f;if(!f)return;if(f==="statsesong"){statSesong=e.target.value;stat()}else{F[f]=e.target.value;tegnListe()}});
+document.addEventListener("change",async e=>{
+ const n=e.target.dataset.pos;
+ if(n!==undefined){const v=e.target.value.trim();if(!v){delete db.steder[n];lagre();return}
+  const x=v.match(/^(-?\d+(?:\.\d+)?)[\s,;]+(-?\d+(?:\.\d+)?)$/);if(x&&Math.abs(x[1])<=90&&Math.abs(x[2])<=180)settPos(n,+x[1],+x[2]);else alert("Skriv som 60.1234, 10.1234 (punktum som desimaltegn).")}
+ if(e.target.id==="imp"&&e.target.files[0]){try{importer(await e.target.files[0].text());mer();scrollTo(0,0)}catch(err){alert("Import feilet: "+err.message)}}
+});
+document.addEventListener("submit",e=>{
+ e.preventDefault();const t=lesSkjema(e.target);
+ if(!t.dato||!t.type||!t.terreng){alert("Fyll inn dato, jakttype og terreng.");return}
+ const mangler=[t.sett&&!t.obs.length?"«Sett»":"",t.skutt&&!t.felt.length?"«Skutt»":""].filter(Boolean);
+ const v=document.getElementById("varsel");
+ if(mangler.length&&v.dataset.vist!==mangler.join()){v.dataset.vist=mangler.join();v.textContent="Du har skrevet tekst under "+mangler.join(" og ")+", men ikke antall. Det telles ikke i statistikken. Fyll inn antall, eller trykk Lagre igjen.";return}
+ const i=db.turer.findIndex(x=>x.id===t.id);if(i<0)db.turer.push(t);else db.turer[i]=t;
+ db.ulagret=true;lagre();nullstill();apne[gruppenavn(t)]=true;vis("logg");
+});
+vis("logg");
+navigator.storage?.persist?.();
+if("serviceWorker"in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>
